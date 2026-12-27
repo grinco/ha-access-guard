@@ -19,17 +19,18 @@ repository. Decide whether they are acceptable in your home:
    show each person's name, user id, IP address, country, app or browser and last-used time, the
    banned addresses, and the last 25 actions with who ran them. So one household member can see
    where another signs in from. Home Assistant's recorder also keeps this in its history. To keep
-   it out of the history, exclude two things in `recorder:`. Under `entities`:
-   `sensor.access_guard_sessions`, `sensor.access_guard_activity` and `sensor.access_guard_bans`.
-   Under `event_types`: `access_guard_new_login`, `access_guard_login_removed`,
-   `access_guard_anomaly` and `access_guard_unbanned`, which carry the same data and more,
-   addresses included. The sensors' current values stay readable by every user.
+   it out of the history, list the sensors and the events in the recorder's `exclude:`. Under
+   `entities`: `sensor.access_guard_sessions`, `sensor.access_guard_activity` and
+   `sensor.access_guard_bans`. Under `event_types`: `access_guard_new_login`,
+   `access_guard_login_removed`, `access_guard_anomaly` and `access_guard_unbanned`, which also
+   carry addresses. The sensors' current values stay readable by every user.
 2. **`access_guard.unban` rewrites Home Assistant's own `ip_bans.yaml`** and changes the internal
    ban list and failed-login counts of its `http` integration. A ban Home Assistant adds at the same
    moment can be lost.
 3. **Live camera views are noticed by wrapping Home Assistant's own commands** (`camera/stream` and
    `camera/webrtc/offer`) in its internal command table. The original commands still run, but a Home
-   Assistant update can break this.
+   Assistant update can break this. The diagnostics' `camera_watch` is then
+   empty.
 
 ## What you get
 
