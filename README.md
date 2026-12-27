@@ -31,7 +31,8 @@ repository. Decide whether they are acceptable in your home:
    moment can be lost.
 3. **Live camera views are noticed by wrapping Home Assistant's own commands** (`camera/stream` and
    `camera/webrtc/offer`) in its internal command table. The original commands still run, but a Home
-   Assistant update can break this. The diagnostics' `camera_watch` is then empty.
+   Assistant update can break this. The diagnostics' `camera_watch` lists the commands still
+   watched: both when all is well, none when both are gone.
 
 ## What you get
 
