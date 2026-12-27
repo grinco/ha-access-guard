@@ -1,6 +1,7 @@
 """Access Guard: who is signed in to Home Assistant, from where, and ending a session.
 
-Phase 1 and 0.2.0 of docs/DESIGN.md. Every action checks its caller in policy.py: any account
+docs/DESIGN.md. No entity: every account can read a state, so `get_details` is the only way to read
+what Access Guard knows. Every action checks its caller in policy.py: any account
 can call an action through the API, not only from a dashboard that shows the button.
 """
 
@@ -8,17 +9,17 @@ import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from . import bans, policy, response
-from .const import DOMAIN, EVENT_UNBANNED, SERVICE_SIGN_OUT, SERVICE_SIGN_OUT_USER, SERVICE_UNBAN
-from .coordinator import AccessGuardCoordinator
+from .const import (DOMAIN, EVENT_UNBANNED, SERVICE_GET_DETAILS, SERVICE_SIGN_OUT, SERVICE_SIGN_OUT_USER,
+                    SERVICE_UNBAN)
+from .coordinator import AccessGuardCoordinator, async_remove_stores
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -72,11 +73,24 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             addr = policy.check_unban(who, bans.banned(hass), call.data["ip"])
         except policy.Refused as err:
             raise ServiceValidationError(str(err)) from err
-        await bans.async_unban(hass, addr)
+        await coord.ban_file.async_unban(addr)
         _LOGGER.info("%s (%s) lifted the ban on %s", who.name, who.id, addr)
         hass.bus.async_fire(EVENT_UNBANNED, {"ip": str(addr), "by_user_id": who.id})
         await coord.async_refresh()
 
+    async def get_details(call: ServiceCall) -> dict:
+        """All that Access Guard knows, for a signed-in administrator only."""
+        coord = coordinator()
+        who = await caller(call)
+        try:
+            policy.check_caller(who)
+        except policy.Refused as err:
+            raise ServiceValidationError(str(err)) from err
+        return {"sessions": coord.data["rows"], "bans": coord.data["bans"] or [], "activity": coord.activity,
+                "alerts": coord.alerts, "admins_without_mfa": coord.mfa.missing}
+
+    hass.services.async_register(DOMAIN, SERVICE_GET_DETAILS, get_details, schema=vol.Schema({}),
+                                 supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, SERVICE_SIGN_OUT, sign_out,
                                  schema=vol.Schema({vol.Required("handle"): vol.All(cv.string, vol.Length(12, 12))}))
     hass.services.async_register(DOMAIN, SERVICE_SIGN_OUT_USER, sign_out_user,
@@ -86,6 +100,9 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    reg = er.async_get(hass)
+    for old in er.async_entries_for_config_entry(reg, entry.entry_id):
+        reg.async_remove(old.entity_id)     # the sensors of 0.3.0 and before
     coord = AccessGuardCoordinator(hass, entry)
     await coord.async_load()        # before the first poll: a restart is not an empty Store
     await coord.async_config_entry_first_refresh()
@@ -93,7 +110,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN] = coord
     coord.async_watch()
     entry.async_on_unload(response.async_listen_for_taps(hass, coord))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
     return True
 
@@ -103,7 +119,9 @@ async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if ok:
-        hass.data.pop(DOMAIN, None)
-    return ok
+    hass.data.pop(DOMAIN, None)
+    return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await async_remove_stores(hass)

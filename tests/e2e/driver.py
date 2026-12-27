@@ -47,11 +47,11 @@ class HA:
             except ValueError:
                 return r.status, text
 
-    async def login(self, password, client_id=CID, redirect_uri=CID):
+    async def login(self, password, client_id=CID, redirect_uri=CID, username=USER):
         _, flow = await self.call("POST", "/auth/login_flow", {"client_id": client_id, "redirect_uri": redirect_uri,
                                                               "handler": ["homeassistant", None]}, token=False)
         _, res = await self.call("POST", "/auth/login_flow/" + flow["flow_id"],
-                                 {"client_id": client_id, "username": USER, "password": password}, token=False)
+                                 {"client_id": client_id, "username": username, "password": password}, token=False)
         return res
 
     async def token_for(self, code, client_id=CID):
@@ -59,16 +59,13 @@ class HA:
                                                          "client_id": client_id}, form=True, token=False)
         return res["access_token"]
 
-    async def state(self, eid):
-        code, st = await self.call("GET", "/api/states/" + eid)
-        return st if code == 200 else None
-
-    async def attribute(self, eid, name):
-        """An attribute, or [] when the entity is missing or unavailable: the checks go on and say so."""
-        return ((await self.state(eid)) or {}).get("attributes", {}).get(name, [])
-
     async def sessions(self):
-        return await self.attribute("sensor.access_guard_sessions", "sessions")
+        return (await self.details()).get("sessions", [])
+
+    async def details(self):
+        """What an administrator reads; {} when refused: the checks go on and say so."""
+        code, got = await self.call("POST", "/api/services/access_guard/get_details?return_response", {})
+        return got["service_response"] if code == 200 else {}
 
     async def ws(self, *messages):
         out = []
@@ -119,9 +116,7 @@ async def install(ha):
     _, res = await ha.call("POST", "/api/config/config_entries/flow/" + flow["flow_id"], {})
     check(res.get("type") == "create_entry", "Access Guard added through the config flow")
     check(await ha.save_options({}), "its options form saved with its defaults")
-    st = await until(lambda: ha.state("sensor.access_guard_sessions"))
-    check(st is not None and st["state"] != "unavailable", "sessions sensor: %s" % (st and st["state"]))
-
+    check(await until(lambda: _loaded(ha)), "Access Guard is loaded")
 
 class PushServer:
     """Stands in for the phone's push provider: keeps what Home Assistant sends."""
@@ -143,16 +138,12 @@ class PushServer:
 
 async def check_upgraded(ha):
     ha.token = await ha.token_for((await ha.login(PASSWORD))["result"])
-    st = await until(lambda: ha.state("sensor.access_guard_bans"), 120)
-    check(st is not None, "Access Guard is up after the upgrade")
-    for eid in ("sensor.access_guard_sessions", "sensor.access_guard_bans"):
-        st = await ha.state(eid)
-        check(st is not None and st["state"] not in ("unavailable", "unknown"), "%s = %s" % (eid, st and st["state"]))
+    check(await until(lambda: _loaded(ha), 120), "Access Guard is up after the upgrade")
     _, entries = await ha.call("GET", "/api/config/config_entries/entry?domain=access_guard")
     check([e["state"] for e in entries] == ["loaded"], "the entry from before the upgrade is loaded")
     check(any(s["user"] == "Pat" for s in await ha.sessions()), "the login from before the upgrade is listed")
-    bans = await ha.attribute("sensor.access_guard_bans", "bans")
-    check([b["ip"] for b in bans] == [SEEDED_BAN], "the ban seeded before the upgrade is listed")
+    check([b["ip"] for b in (await ha.details()).get("bans", [])] == [SEEDED_BAN],
+          "an administrator reads the ban seeded before the upgrade")
 
     entry_id = await ha.entry_id()
     _, diag = await ha.call("GET", "/api/diagnostics/config_entry/" + entry_id)
@@ -163,9 +154,9 @@ async def check_upgraded(ha):
     check(data["mfa_modules"] >= 1 and data["admins_without_mfa"] == 1, "Pat, an administrator, has no MFA")
     [res] = await ha.ws({"type": "repairs/list_issues"})
     mine = [i for i in res["result"]["issues"] if i["domain"] == "access_guard"]
-    check([(i["translation_key"], i["translation_placeholders"]) for i in mine] == [("admin_without_mfa",
-                                                                                      {"name": "Pat"})],
-          "a repairs issue names Pat")
+    check([(i["translation_key"], i["translation_placeholders"]) for i in mine] == [("admin_without_mfa", None)],
+          "a repairs issue says so and names nobody")
+    check([m["user"] for m in (await ha.details()).get("admins_without_mfa", [])] == ["Pat"], "get_details names Pat")
 
     check(await ha.save_options({"rules": RULES}), "the options form saves, every alert on")
 
@@ -175,24 +166,51 @@ async def check_upgraded(ha):
 
     async def failed_login_alert():
         [res] = await ha.ws({"type": "persistent_notification/get"})
-        return [n for n in res["result"] if n["notification_id"].startswith("access_guard_login_after_failures")]
+        return [n for n in res["result"] if n["notification_id"] == "access_guard_alert"]
     check(bool(await until(failed_login_alert)), "a login after a failed attempt alerts")
+    check([a["kind"] for a in (await ha.details()).get("alerts", [])][:1] == ["login_after_failures"],
+          "an administrator reads the alert")
+    await check_outsider(ha)
 
     [res] = await ha.ws({"type": "camera/stream", "entity_id": "camera.none"})
     check(res["type"] == "result" and not res["success"], "camera/stream still answers as before")
 
     code, _ = await ha.call("POST", "/api/services/access_guard/unban", {"ip": SEEDED_BAN})
     check(code == 200, "the owner lifts the ban")
-    check(await until(lambda: _is(ha.state("sensor.access_guard_bans"), "0"), 10), "the ban is gone")
+    check(await until(lambda: _no_bans(ha), 10), "the ban is gone")
     code, _ = await ha.call("POST", "/api/services/access_guard/unban", {"ip": SEEDED_BAN})
     check(code == 400, "lifting a ban that is not there is refused")
 
     await check_tap(ha)
 
 
-async def _is(state_coro, value):
-    st = await state_coro
-    return st is not None and st["state"] == value
+async def _loaded(ha):
+    code, entries = await ha.call("GET", "/api/config/config_entries/entry?domain=access_guard")
+    return code == 200 and [e["state"] for e in entries] == ["loaded"]
+
+
+async def _no_bans(ha):
+    return (await ha.details()).get("bans") == []
+
+
+async def check_outsider(ha):
+    """Robin is not an administrator: nothing Access Guard knows reaches them."""
+    [res] = await ha.ws({"type": "config/auth/create", "name": "Robin", "group_ids": ["system-users"]})
+    await ha.ws({"type": "config/auth_provider/homeassistant/create", "user_id": res["result"]["user"]["id"],
+                 "username": "robin", "password": PASSWORD})
+    owner = ha.token
+    ha.token = await ha.token_for((await ha.login(PASSWORD, username="robin"))["result"])
+    code, states = await ha.call("GET", "/api/states")
+    check(code == 200 and not [s for s in states if "access_guard" in s["entity_id"]], "Robin sees no sensor")
+    check(await ha.details() == {}, "Robin is refused the details")
+    notes, issues, sub = await ha.ws({"type": "persistent_notification/get"}, {"type": "repairs/list_issues"},
+                                     {"type": "subscribe_events", "event_type": "access_guard_anomaly"})
+    seen = json.dumps([n for n in notes["result"] if n["notification_id"].startswith("access_guard")]
+                      + [i for i in issues["result"]["issues"] if i["domain"] == "access_guard"])
+    check("access_guard_alert" in seen and "Pat" not in seen and "127.0.0.1" not in seen,
+          "what Robin sees names nobody and no address")
+    check(not sub["success"], "Robin cannot listen to the events")
+    ha.token = owner
 
 
 async def check_tap(ha):

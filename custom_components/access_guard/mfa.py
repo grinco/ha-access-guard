@@ -1,14 +1,14 @@
-"""Administrators without multi-factor authentication, as repairs issues (DESIGN.md 0.3.0, #2).
+"""Administrators without multi-factor authentication, as one repairs issue (DESIGN.md 0.3.0, #2; 0.4.0).
 
-Repairs are shown to administrators only. Access Guard keeps the set of issues it raised and
-deletes those no longer true, so nothing lingers.
+Every account can list repairs through the API, so the issue names nobody: `get_details` does. It
+is deleted once it is no longer true, so nothing lingers.
 """
 
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
 
-ISSUE_PREFIX = "admin_without_mfa_"
+ISSUE = "admin_without_mfa"
 
 
 def admins_without_mfa(users, enabled):
@@ -20,7 +20,7 @@ class MfaWatch:
     def __init__(self, hass):
         self.hass = hass
         self.modules = 0
-        self._raised = set()
+        self.missing = []         # for get_details
 
     async def async_update(self, users):
         auth = self.hass.auth
@@ -30,20 +30,17 @@ class MfaWatch:
             admins = admins_without_mfa(users, {})
             enabled = {u.id: bool(await auth.async_get_enabled_mfa(u)) for u in admins}
             missing = admins_without_mfa(admins, enabled)
-        for u in missing:
-            ir.async_create_issue(self.hass, DOMAIN, ISSUE_PREFIX + u.id, is_fixable=False,
-                                  severity=ir.IssueSeverity.WARNING, translation_key="admin_without_mfa",
-                                  translation_placeholders={"name": u.name})
-        now = {u.id for u in missing}
-        for uid in self._raised - now:
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_PREFIX + uid)
-        self._raised = now
+        self.missing = [{"user": u.name, "user_id": u.id} for u in missing]
+        if missing:
+            ir.async_create_issue(self.hass, DOMAIN, ISSUE, is_fixable=False,
+                                  severity=ir.IssueSeverity.WARNING, translation_key=ISSUE)
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE)
 
     def count(self):
-        return len(self._raised)
+        return len(self.missing)
 
     def clear(self):
-        """At unload: Access Guard's issues go with it."""
-        for uid in self._raised:
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_PREFIX + uid)
-        self._raised = set()
+        """At unload: Access Guard's issue goes with it."""
+        self.missing = []
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE)

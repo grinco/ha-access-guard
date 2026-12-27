@@ -30,6 +30,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "options_set": sorted(k for k in OPTIONS if k in entry.options),
         "rules": sorted(coord.detector.rules),
         "bans": None if banned is None else len(banned),
+        # Still true long after an unban: ip_bans.yaml cannot be read or written.
+        "ban_file_check_pending": coord.ban_file.due is not None,
         # Off when the log level hides Home Assistant's warning; then no failed login is seen.
         "failed_login_capture": logging.getLogger(LOGGER_NAME).isEnabledFor(logging.WARNING),
         "failed_logins_seen": coord.failed_logins.seen,

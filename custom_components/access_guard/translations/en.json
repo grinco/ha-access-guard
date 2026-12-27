@@ -32,7 +32,7 @@
           "rules": "Each alert also fires the access_guard_anomaly event, for your own automations.",
           "failures_before_login": "A login from an address that failed this many times in the 15 minutes before it. 1 also catches a single mistyped password.",
           "sensitive_domains": "A new login from outside the home whose first move, within 5 minutes, is a live camera view or an action on one of these.",
-          "persistent_notification": "Notifications are visible to every account, like the sessions sensor.",
+          "persistent_notification": "Notifications are visible to every account, so this one says only that there is a new alert. The action Get details shows it.",
           "notify_service": "A notify action such as notify.mobile_app_pat_phone. A push leaves your instance through its provider (Google or Apple) carrying the person's name, address and, with the button, the login's handle.",
           "burst_failures": "Within 5 minutes, from one address, or from at least 3 addresses together.",
           "allowed_countries": "Two-letter codes, such as CZ. A person's first country is learnt silently either way.",
@@ -47,13 +47,17 @@
     }
   },
   "services": {
+    "get_details": {
+      "name": "Get details",
+      "description": "Returns every login, the IP bans, the last actions people ran, the last alerts and the administrators without multi-factor authentication. Administrators only."
+    },
     "sign_out": {
       "name": "Sign out a session",
       "description": "Ends one login (one app or browser) at once. The account stays active and its person can sign in again. Administrators only.",
       "fields": {
         "handle": {
           "name": "Handle",
-          "description": "The 12-character handle of the login, from the sessions sensor."
+          "description": "The 12-character handle of the login, from the action Get details."
         }
       }
     },
@@ -63,7 +67,7 @@
       "fields": {
         "user_id": {
           "name": "User ID",
-          "description": "The person's user id, from the sessions sensor."
+          "description": "The person's user id, from the action Get details."
         }
       }
     },
@@ -73,7 +77,7 @@
       "fields": {
         "ip": {
           "name": "IP address",
-          "description": "The banned address, from the bans sensor."
+          "description": "The banned address, from the action Get details."
         }
       }
     }
@@ -92,8 +96,8 @@
   },
   "issues": {
     "admin_without_mfa": {
-      "title": "{name} signs in without multi-factor authentication",
-      "description": "{name} is an administrator and can change everything in Home Assistant, but signs in with a password alone. Ask them to open their profile, then *Multi-factor authentication*, and enable it. This issue goes away by itself once they have; you can also ignore it."
+      "title": "An administrator signs in without multi-factor authentication",
+      "description": "An administrator can change everything in Home Assistant, but at least one signs in with a password alone. The action *Access Guard: Get details* names them. Ask them to open their profile, then *Multi-factor authentication*, and enable it. This issue goes away by itself once they have; you can also ignore it."
     }
   }
 }
