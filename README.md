@@ -18,9 +18,12 @@ repository. Decide whether they are acceptable in your home:
 1. **Every Home Assistant user can read the sensors, not only administrators.** Their attributes
    show each person's name, user id, IP address, country, app or browser and last-used time, the
    banned addresses, and the last 25 actions with who ran them. So one household member can see
-   where another signs in from. Home Assistant's recorder also keeps this in its history. To keep it
-   out of the history, exclude `sensor.access_guard_sessions`, `sensor.access_guard_activity` and
-   `sensor.access_guard_bans` in `recorder:`; the current values stay readable by every user.
+   where another signs in from. Home Assistant's recorder also keeps this in its history. To keep
+   it out of the history, exclude two things in `recorder:`. Under `entities`:
+   `sensor.access_guard_sessions`, `sensor.access_guard_activity` and `sensor.access_guard_bans`.
+   Under `event_types`: `access_guard_new_login`, `access_guard_login_removed`,
+   `access_guard_anomaly` and `access_guard_unbanned`, which carry the same data and more,
+   addresses included. The sensors' current values stay readable by every user.
 2. **`access_guard.unban` rewrites Home Assistant's own `ip_bans.yaml`** and changes the internal
    ban list and failed-login counts of its `http` integration. A ban Home Assistant adds at the same
    moment can be lost.
