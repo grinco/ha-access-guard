@@ -8,6 +8,26 @@ in at a friend's, a token an add-on uses — all in one list, each one removable
 the account stays active and its person can sign in again. Access Guard cannot disable an
 account and cannot lock you out.
 
+## Before you install: privacy and limits
+
+Access Guard is **not in the HACS default list and will not be added to it**. The HACS review
+([hacs/default#12876](https://github.com/hacs/default/pull/12876)) asked for the three things below
+to be removed. They are part of how it works, so they stay, and it installs only as a custom
+repository. Decide whether they are acceptable in your home:
+
+1. **Every Home Assistant user can read the sensors, not only administrators.** Their attributes
+   show each person's name, user id, IP address, country, app or browser and last-used time, the
+   banned addresses, and the last 25 actions with who ran them. So one household member can see
+   where another signs in from. Home Assistant's recorder also keeps this in its history. To keep it
+   out of the history, exclude `sensor.access_guard_sessions`, `sensor.access_guard_activity` and
+   `sensor.access_guard_bans` in `recorder:`; the current values stay readable by every user.
+2. **`access_guard.unban` rewrites Home Assistant's own `ip_bans.yaml`** and changes the internal
+   ban list and failed-login counts of its `http` integration. A ban Home Assistant adds at the same
+   moment can be lost.
+3. **Live camera views are noticed by wrapping Home Assistant's own commands** (`camera/stream` and
+   `camera/webrtc/offer`) in its internal command table. The original commands still run, but a Home
+   Assistant update can break this.
+
 ## What you get
 
 | | |
