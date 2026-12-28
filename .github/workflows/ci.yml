@@ -41,9 +41,12 @@ jobs:
           else
             pip install -q --upgrade pytest-homeassistant-custom-component
           fi
+          # Home Assistant does not pin its indirect requirements; its package_constraints.txt does.
+          # Without it, habluetooth 10 (2026-12-20) broke the harness before any test ran.
+          constraints=$(python3 -c "import homeassistant as h, os; print(os.path.join(os.path.dirname(h.__file__), 'package_constraints.txt'))")
           # The camera tests load Home Assistant's camera component; take its own requirements
           # from its manifest (importing camera would already need them).
-          pip install -q $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'camera', 'manifest.json')))['requirements']))")
+          pip install -q -c "$constraints" pytest-homeassistant-custom-component $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'camera', 'manifest.json')))['requirements']))")
           python3 -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - name: policy (plain Python, no Home Assistant)
         run: python3 tests/test_policy.py

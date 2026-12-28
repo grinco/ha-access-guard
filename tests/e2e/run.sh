@@ -71,7 +71,7 @@ echo "== the log after the upgrade"
 # Expected: Home Assistant's notice for any custom integration, its warning for each wrong password
 # the driver sends, and the camera error for the stream the driver requests of a camera that is not there.
 bad=$(docker exec "$NAME" cat /config/home-assistant.log | grep -E "ERROR|CRITICAL|Traceback|WARNING.*access_guard" \
-      | grep -vE "has not been tested by Home Assistant|Error requesting stream: Camera not found" || true)
+      | grep -vE "has not been tested by Home Assistant|Error requesting stream: Camera (camera\.none )?not found" || true)
 if [ -n "$bad" ]; then
     echo "$bad"
     echo "FAIL  the log holds errors or Access Guard warnings"

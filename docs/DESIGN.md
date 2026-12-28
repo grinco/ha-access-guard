@@ -201,7 +201,7 @@ handler is always called (R5).
 
 - This is an internal table, like `hass.auth`. Access Guard wraps an entry only if it exists and is a
   2-tuple. Otherwise the camera signal is off, said once at INFO and shown in diagnostics
-  (`camera_watch: false`); the weekly CI run against the newest Home Assistant catches a change.
+  (`camera_watch: []`); the weekly CI run against the newest Home Assistant catches a change.
 - `camera` may load after Access Guard, so the wrap is retried on `EVENT_COMPONENT_LOADED` for
   `camera`. An entry that is already Access Guard's wrapper is not wrapped again. At unload an entry
   is restored only if it is still Access Guard's wrapper. Diagnostics read the table at that moment
