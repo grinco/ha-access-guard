@@ -22,7 +22,7 @@ from .camera_watch import CameraWatch
 from .const import (ACTIVE_WINDOW, CONF_ALLOWED_COUNTRIES, CONF_BURST_FAILURES, CONF_FAILURES_BEFORE_LOGIN,
                     CONF_GEO_PATH, CONF_HOME_WAN_ENTITY, CONF_RULES, CONF_RULES_OFF,
                     CONF_SENSITIVE_DOMAINS, DEFAULT_GEO_FILE, DOMAIN, EVENT_LOGIN_REMOVED, EVENT_NEW_LOGIN,
-                    NOT_A_PERSON, SCAN_INTERVAL)
+                    HISTORY_LEN, NOT_A_PERSON, SCAN_INTERVAL)
 from .detector import DEFAULT_SENSITIVE, LIVE_VIEW, MAX_COUNTRIES, MAX_TRACKED, Detector, enabled_rules
 from .failures import LOGGER_NAME, FailedLogins
 from .mfa import MfaWatch
@@ -31,6 +31,19 @@ from .sessions import GeoResolver, action_target, event_data, finish, snapshot
 _LOGGER = logging.getLogger(__name__)
 STORE_VERSION = 1
 SAVE_DELAY = 30
+STORES = (f"{DOMAIN}.countries", f"{DOMAIN}.history")
+
+
+async def async_remove_stores(hass):
+    """Access Guard was deleted: what it kept about people goes with it."""
+    for key in STORES:
+        await Store(hass, STORE_VERSION, key).async_remove()
+
+
+def _rows(data, key):
+    """One list of the history Store; anything that is not a row of it is dropped."""
+    raw = data.get(key) if isinstance(data, dict) else None
+    return [r for r in raw if isinstance(r, dict)][:HISTORY_LEN] if isinstance(raw, list) else []
 
 
 def _countries(data):
@@ -53,12 +66,16 @@ class AccessGuardCoordinator(DataUpdateCoordinator):
                                  sensitive=opts.get(CONF_SENSITIVE_DOMAINS, DEFAULT_SENSITIVE),
                                  burst_failures=int(opts.get(CONF_BURST_FAILURES, 10)),
                                  allowed_countries=opts.get(CONF_ALLOWED_COUNTRIES, ()))
-        self._store = Store(hass, STORE_VERSION, f"{DOMAIN}.countries")
+        self._store, self._history = (Store(hass, STORE_VERSION, key, private=True) for key in STORES)
+        self.activity = []          # what people did, and what was alerted: newest first
+        self.alerts = []
         self._offered = OrderedDict()   # handles a push offered to sign out, newest last
         self._unsaved = False
+        self._history_unsaved = False
         self.failed_logins = FailedLogins(self._failure_from_any_thread)
         self.cameras = CameraWatch(hass, self._camera_view)
         self.mfa = MfaWatch(hass)
+        self.ban_file = bans.BanFile(hass)
         self._known = None          # handle -> row; None until the first read
         self._removed_by = {}       # handle -> user id of whoever signed it out through us
 
@@ -67,15 +84,29 @@ class AccessGuardCoordinator(DataUpdateCoordinator):
 
     async def async_load(self):
         self.detector.countries = _countries(await self._store.async_load())
+        history = await self._history.async_load()
+        self.activity, self.alerts = _rows(history, "activity"), _rows(history, "alerts")
 
     def _stored(self):
         self._unsaved = False
         return {"countries": self.detector.countries}
 
+    def _history_stored(self):
+        self._history_unsaved = False
+        return {"activity": self.activity, "alerts": self.alerts}
+
+    @callback
+    def _keep(self, rows, row):
+        self._history_unsaved = True
+        self._history.async_delay_save(self._history_stored, SAVE_DELAY)
+        return [row, *rows[:HISTORY_LEN - 1]]
+
     async def async_save_now(self):
         """At unload: a reload within the save delay must not lose what was learnt."""
         if self._unsaved:
             await self._store.async_save(self._stored())
+        if self._history_unsaved:
+            await self._history.async_save(self._history_stored())
 
     def offered(self, h):
         """Whether a push offered to sign out `h`: a tap answers a button, nothing else."""
@@ -89,6 +120,8 @@ class AccessGuardCoordinator(DataUpdateCoordinator):
     def async_watch(self):
         """Start the detection sources; each one stops when the entry unloads."""
         entry, hass = self.config_entry, self.hass
+        # Home Assistant polls a coordinator only while someone listens, and there is no entity.
+        entry.async_on_unload(self.async_add_listener(lambda: None))
         log = logging.getLogger(LOGGER_NAME)
         log.addHandler(self.failed_logins)
         entry.async_on_unload(lambda: log.removeHandler(self.failed_logins))
@@ -120,13 +153,19 @@ class AccessGuardCoordinator(DataUpdateCoordinator):
         domain, service = event.data.get("domain"), event.data.get("service")
         if not uid or (domain, service) in NOT_A_PERSON:
             return
-        self._report(self.detector.signal(uid, None, domain, "%s.%s" % (domain, service),
-                                          action_target(event.data.get("service_data")), dt_util.utcnow()))
+        now, action = dt_util.utcnow(), "%s.%s" % (domain, service)
+        target = action_target(event.data.get("service_data"))
+        # Best effort: a physical switch or an automation carries no user.
+        self.activity = self._keep(self.activity, {
+            "t": now.isoformat(), "who": (self.data or {}).get("names", {}).get(uid) or uid[:8],
+            "action": action, "target": target})
+        self._report(self.detector.signal(uid, None, domain, action, target, now))
 
     @callback
     def _report(self, findings):
         opts = self.config_entry.options
         for f in findings:
+            self.alerts = self._keep(self.alerts, {**f, "at": dt_util.utcnow().isoformat()})
             button = alerts.offers_button(opts, f)
             if button:
                 self._offered.pop(f["handle"], None)
@@ -146,8 +185,12 @@ class AccessGuardCoordinator(DataUpdateCoordinator):
         admins = {u.id for u in users if u.is_admin}
         banned = bans.listing(self.hass)
         try:
+            await self.ban_file.async_check()
+        except Exception as err:  # noqa: BLE001 - nor must a change in Home Assistant's ban manager
+            _LOGGER.warning("could not check ip_bans.yaml (%s)", type(err).__name__)
+        try:
             await self.mfa.async_update(users)
-        except Exception as err:  # noqa: BLE001 - an MFA module's fault must not stop the sessions sensor
+        except Exception as err:  # noqa: BLE001 - an MFA module's fault must not stop the poll
             _LOGGER.warning("could not check administrators' MFA (%s)", type(err).__name__)
         try:
             rows = snapshot(users)

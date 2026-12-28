@@ -62,7 +62,7 @@ async def robin_can_sign_in(hass, local_auth, hass_owner_user):
 
 
 async def test_a_login_after_a_wrong_password_alerts(hass, robin_can_sign_in, hass_client_no_auth):
-    await setup(hass)
+    entry = await setup(hass)
     events = async_capture_events(hass, ANOMALY)
     client = await hass_client_no_auth()
     assert (await login_flow(client, "wrong"))["errors"] == {"base": "invalid_auth"}
@@ -74,8 +74,8 @@ async def test_a_login_after_a_wrong_password_alerts(hass, robin_can_sign_in, ha
     [e] = events
     assert e.data["kind"] == "login_after_failures" and e.data["failures"] == 1
     assert e.data["ip"] == "127.0.0.1" and e.data["origin"] == "home"
-    notes = hass.data["persistent_notification"]
-    assert any("1 failed attempt" in n["message"] for n in notes.values())
+    assert "1 failed attempt" in entry.runtime_data.alerts[0]["message"]
+    assert "127.0.0.1" not in hass.data["persistent_notification"]["access_guard_alert"]["message"]
 
 
 async def test_an_expired_token_is_not_a_failed_login(hass, robin_can_sign_in, hass_client_no_auth, caplog):
@@ -200,8 +200,8 @@ async def test_a_long_lived_token_alerts_and_its_name_cannot_inject_a_link(hass,
     await tick(hass)
     [e] = events
     assert e.data["kind"] == "long_lived_token"
-    [note] = [n for n in hass.data["persistent_notification"].values() if "long-lived" in n["message"]]
-    assert "](" not in note["message"] and r"\[sign in again\]\(https://evil.example\)" in note["message"]
+    [note] = hass.data["persistent_notification"].values()
+    assert "evil" not in repr(note)
 
 
 async def test_alerts_go_to_the_notify_action_and_a_broken_one_is_tolerated(hass, child, caplog):

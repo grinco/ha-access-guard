@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.access_guard.const import DOMAIN
 from custom_components.access_guard.diagnostics import async_get_config_entry_diagnostics
-from custom_components.access_guard.mfa import ISSUE_PREFIX, admins_without_mfa
+from custom_components.access_guard.mfa import ISSUE, admins_without_mfa
 
 
 def person(uid, admin=True, active=True, system=False):
@@ -43,23 +43,27 @@ def issues(hass):
     return {i for (d, i) in ir.async_get(hass).issues if d == DOMAIN}
 
 
+def missing(entry):
+    return {m["user_id"] for m in entry.runtime_data.mfa.missing}
+
+
 async def test_an_admin_without_mfa_gets_an_issue_until_they_enable_it(hass, pin_module, hass_admin_user, child):
     entry = await setup(hass)
-    assert ISSUE_PREFIX + hass_admin_user.id in issues(hass)
-    assert ISSUE_PREFIX + child[0].id not in issues(hass), "not an administrator"
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_PREFIX + hass_admin_user.id)
-    assert issue.translation_placeholders == {"name": hass_admin_user.name} and not issue.is_fixable
+    assert issues(hass) == {ISSUE}
+    assert hass_admin_user.id in missing(entry) and child[0].id not in missing(entry), "not an administrator"
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE)
+    assert issue.translation_placeholders is None and not issue.is_fixable, "every account can list repairs"
     await pin_module.async_setup_user(hass_admin_user.id, {"pin": "123456"})
     await entry.runtime_data.async_refresh()
-    assert ISSUE_PREFIX + hass_admin_user.id not in issues(hass)
+    assert hass_admin_user.id not in missing(entry)
 
 
 async def test_an_admin_who_is_no_longer_one_loses_the_issue(hass, pin_module, hass_admin_user):
     entry = await setup(hass)
-    assert ISSUE_PREFIX + hass_admin_user.id in issues(hass)
+    assert hass_admin_user.id in missing(entry)
     await hass.auth.async_update_user(hass_admin_user, group_ids=["system-users"])
     await entry.runtime_data.async_refresh()
-    assert ISSUE_PREFIX + hass_admin_user.id not in issues(hass)
+    assert hass_admin_user.id not in missing(entry)
 
 
 async def test_without_an_mfa_module_nobody_gets_an_unfixable_issue(hass, hass_admin_user):
@@ -75,7 +79,7 @@ async def test_the_issues_go_with_access_guard(hass, pin_module, hass_admin_user
     assert issues(hass) == set()
 
 
-async def test_a_faulty_mfa_module_never_stops_the_sessions_sensor(hass, pin_module, hass_admin_user, child,
+async def test_a_faulty_mfa_module_never_stops_the_poll(hass, pin_module, hass_admin_user, child,
                                                                    monkeypatch, caplog):
     async def broken(user_id):
         raise RuntimeError("module fault")
@@ -90,3 +94,12 @@ async def test_diagnostics_count_but_never_name(hass, pin_module, hass_admin_use
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert (diag["mfa_modules"], diag["admins_without_mfa"]) == (1, 1)
     assert hass_admin_user.id not in repr(diag) and hass_admin_user.name not in repr(diag)
+
+
+async def test_the_issue_goes_once_no_administrator_is_left_without_mfa(hass, pin_module, hass_admin_user):
+    entry = await setup(hass)
+    assert issues(hass) == {ISSUE}
+    for uid in missing(entry):
+        await pin_module.async_setup_user(uid, {"pin": "123456"})
+    await entry.runtime_data.async_refresh()
+    assert issues(hass) == set() and missing(entry) == set()

@@ -5,7 +5,6 @@ tap is handled in response.py, by the same policy as the `sign_out` action.
 """
 
 import logging
-import re
 
 from homeassistant.components import persistent_notification
 
@@ -16,12 +15,8 @@ from .response import action_for
 _LOGGER = logging.getLogger(__name__)
 TITLE = "Access Guard"
 MOBILE_APP = "notify.mobile_app_"
-# A person names their own token and the notification renders Markdown: no link, no image.
-_MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#+!|~])")
-
-
-def markdown_escape(text):
-    return _MARKDOWN.sub(r"\\\1", text)
+# Every account sees notifications, so this one says only that there is something to read.
+FOR_EVERYONE = "There is a new security alert. An administrator can read it with the action access_guard.get_details."
 
 
 def offers_button(options, finding):
@@ -46,9 +41,7 @@ async def _async_push(hass, options, message, data=None):
 async def async_alert(hass, options, finding, button=False):
     hass.bus.async_fire(EVENT_ANOMALY, finding)
     if options.get(CONF_PERSISTENT_NOTIFICATION, True):
-        about = finding["handle"] or finding["ip"] or "across"      # a burst has no login
-        persistent_notification.async_create(hass, markdown_escape(finding["message"]), TITLE,
-                                             f"{DOMAIN}_{finding['kind']}_{about}")
+        persistent_notification.async_create(hass, FOR_EVERYONE, TITLE, f"{DOMAIN}_alert")
     actions = [{"action": action_for(finding["handle"]), "title": "Sign out this login"}] if button else None
     await _async_push(hass, options, finding["message"], actions and {"actions": actions})
 

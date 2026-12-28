@@ -65,6 +65,7 @@ rather than silently doing nothing.
 ## Architecture
 
 ```
+(0.4.0 removed the three sensors; the action get_details replaces them, see 0.4.0 below)
 hass.auth ──► SessionTracker ──► sensor.access_guard_sessions  (state: connected now; attrs: logins)
    (in-process, │  diff every 30 s     sensor.access_guard_activity  (last N person actions)
     read-only)  │                       event  access_guard_new_login / access_guard_login_removed
@@ -472,11 +473,54 @@ baseline), `bursts_alerted`.
     the phone's login is signed out;
   - the log, which must hold no error and no Access Guard warning.
 
+## 0.4.0 — administrators only, and a checked ban file (2026-12-28)
+
+From the HACS review of 0.3.0 (hacs/default#12876). The operator keeps `unban` and the camera watch,
+and decided on 2026-12-28 that nobody but an administrator reads anything Access Guard knows.
+
+**No entity.** Home Assistant has no per-account view of a state, so the three sensors are removed,
+and their registry entries with them at setup. This replaces every mention of them above.
+`access_guard.get_details` returns `sessions`, `activity`, `alerts`, `bans` and `admins_without_mfa`;
+`policy.check_caller` admits a signed-in administrator only. What each channel carries:
+
+| Channel | Who can read it | What it carries |
+|---|---|---|
+| `get_details` | administrators | everything |
+| events | administrators (`subscribe_events`), automations, the recorder's database | as before |
+| phone push | whoever the operator set | the full message |
+| notification | every account | that there is a new alert; one fixed id |
+| repairs issue | every account, through `repairs/list_issues` | that an administrator has no MFA; one fixed id, no name |
+
+- The coordinator keeps the last 25 actions and alerts in a `Store` (`access_guard.history`): the
+  recorder kept the activity sensor's before. Removing the integration deletes both Stores.
+- Home Assistant polls a coordinator only while it has a listener. The sensors were the listeners, so
+  the coordinator now holds one of its own; without it every alert would stop.
+- That only an administrator can subscribe to events is Home Assistant's rule, not ours. The end-to-end
+  test asks as an account that is not one, on every change and weekly against the newest release.
+- Reading `get_details` is not logged as activity: it would push out what it shows.
+- What the old sensors recorded stays readable in the history until purged. Access Guard does not purge
+  the user's history by itself; the README gives the action.
+
+**The ban file.** Home Assistant has no remove, and appends each ban from the executor, so an unban
+must rewrite a file that may be written meanwhile. 0.2.0's claim that an unban can never be undone was
+wrong: the lifted address's own append can land after the write. Three changes:
+- A write starts from the file, not only from memory: lines added by hand since startup are kept. A
+  file that cannot be read is never overwritten; the unban is refused.
+- The new file is flushed to disk before it is swapped in, keeps the old one's permissions, and is
+  removed on failure. Unbans run one at a time.
+- An unban schedules a check, at least 10 s later on a poll. If a lifted address is in the file or a
+  ban in memory is not, the file is written again, and checked again, until it is right. Diagnostics
+  show `ban_file_check_pending` meanwhile. The check is scheduled before the first write, so an unban
+  that is cut off is finished by it; any fault in the first write leaves the ban as it was.
+
+What remains: Home Assistant stopping before the check. A real fix is a remove in Home Assistant.
+
 ## Phases
 
 | Phase | Delivers | Replaces in the operator's instance |
 |---|---|---|
 | **1 — Visibility + control** | config flow; sessions + activity sensors; new-login / removed events; `sign_out`, `sign_out_user`; offline country from an operator-supplied file; diagnostics (allowlist); HACS packaging; minimum HA 2026.10 | `command_line` sensor, `ha_sessions.py`, the activity template sensor, the creation-time template condition |
+| **0.4.0 — Administrators only** | the sensors removed for `get_details`; notification and repairs issue name nobody; a ban file that is checked | dashboards that read the sensors |
 | **0.3.0 — Follow-ups #2–#6** | MFA repairs issue; `non_admin_internet`, `new_country`, `failed_login_burst`; *Sign out this login* on a phone alert | — |
 | **0.2.0 — Light detection + bans** | see above: failed-login capture (in memory), three notify-only rules, alerts, bans sensor and `unban` | the operator's "login after a failure" automation, hand edits of `ip_bans.yaml` |
 | **2 — Audit** | AuditLog store; per-login address history; failed-login history kept across restarts; repairs issue for an owner account without MFA | — |

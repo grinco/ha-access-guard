@@ -24,7 +24,9 @@ jobs:
           pip install -q pytest-homeassistant-custom-component==0.13.375
           # The camera tests load Home Assistant's camera component; take its own requirements
           # from its manifest (importing camera would already need them).
-          pip install -q $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'camera', 'manifest.json')))['requirements']))")
+          # With Home Assistant's own version constraints, as in ci.yml.
+          constraints=$(python3 -c "import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), 'package_constraints.txt'))")
+          pip install -q -c "$constraints" pytest-homeassistant-custom-component $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'camera', 'manifest.json')))['requirements']))")
           python3 tests/test_policy.py
           python3 -m pytest -q
       - name: publish the release
